@@ -7,6 +7,8 @@ description: Drives macOS directly via the native `cu` CLI and `ComputerUse.app`
 
 `cu` is a local, native Swift macOS automation CLI (`~/.local/bin/cu`) backed by the menu-bar daemon `~/Applications/ComputerUse.app` over `~/.local/run/cu.sock`. It works identically from **AGY**, **Pi**, **Claude Code**, **Codex**, or any shell.
 
+> **Sandbox note:** Run `cu` outside restrictive OS sandboxes (sandboxes block connecting to `~/.local/run/cu.sock`).
+
 ## Quick Health Check
 
 Start multi-step GUI workflows by checking status if unsure:
@@ -15,7 +17,9 @@ Start multi-step GUI workflows by checking status if unsure:
 cu status
 ```
 
-If `Accessibility=MISSING` or `ScreenRecording=MISSING`, ask the user to run `cu setup` (or click the desktop icon in the macOS menu bar) and enable **ComputerUse** in **System Settings → Privacy & Security → Accessibility** and **Screen & System Audio Recording**.
+- If `Accessibility=MISSING` or `ScreenRecording=MISSING`, ask the user to run `cu setup` (and `cu setup --pane screen`) and enable **ComputerUse** in **System Settings → Privacy & Security → Accessibility** and **Screen & System Audio Recording**.
+- If `Frontmost: loginwindow`, the Mac’s screen is locked — ask the user to unlock the GUI session via Screen Sharing / VNC before granting permissions or driving GUI apps.
+- If `cu browser tabs` times out or reports Automation denied, ask the user to allow **System Settings → Privacy & Security → Automation → ComputerUse → Google Chrome**.
 
 ## Golden Workflow (Fastest → Most General)
 
@@ -35,7 +39,7 @@ cu browser fill "input[name=q]" "query" --enter  # Fill input (React/Vue safe) a
 cu browser eval "document.title"                 # Run JS expression in active/matched tab
 ```
 
-> Note: `browser tabs`, `open`, and `switch` always work via AppleScript. For `text`/`dom`/`click`/`fill`/`eval`, `cu` tries in order: (1) explicit `--port` / `CU_CDP_PORT`, (2) Chrome AppleScript JS (`View → Developer → Allow JavaScript from Apple Events`), (3) local HTTP CDP (`9222`/`9223`), (4) Chrome `DevToolsActivePort`.
+> Note: `browser tabs`, `open`, and `switch` use AppleScript (with a 5s timeout) or HTTP CDP fallback. For `text`/`dom`/`click`/`fill`/`eval`, `cu` tries in order: (1) explicit `--port` / `CU_CDP_PORT`, (2) local HTTP CDP (`9222`/`9223`), (3) Chrome AppleScript JS (`View → Developer → Allow JavaScript from Apple Events`), (4) Chrome `DevToolsActivePort`.
 
 ### 2. Native macOS Apps (Accessibility Tree `@eN`)
 Works across Finder, Chrome, Obsidian, VS Code, Notes, TextEdit, Slack, WhatsApp, System Settings, etc.:

@@ -142,12 +142,16 @@ final class CommandRouter {
         let activePortStr = cdp["devToolsActivePort"]?.intValue.map(String.init) ?? "none"
         let displayCount = NSScreen.screens.count
 
+        let lockedNote = (front == "loginwindow")
+            ? "\nWarning: Session is locked at loginwindow — unlock via Screen Sharing / VNC before granting TCC permissions or driving GUI apps."
+            : ""
+
         let text = """
         ComputerUse v\(CUConstants.version) (\(paused ? "PAUSED" : "READY")) [\(CUConstants.bundleID)]
         Permissions: Accessibility=\(axOK ? "OK" : "MISSING") | ScreenRecording=\(scOK ? "OK" : "MISSING") | PostEvents=\(evOK ? "OK" : "MISSING")
         Displays: \(displayCount) (main \(w)x\(h) logical, scale \(Int(scale))x) | Frontmost: \(front)
         Chrome CDP: httpPorts=\(httpPortsStr) | devToolsActivePort=\(activePortStr)
-        Socket: \(CUConstants.socketPath)
+        Socket: \(CUConstants.socketPath)\(lockedNote)
         """
 
         let data: JSONValue = .object([
@@ -169,29 +173,66 @@ final class CommandRouter {
     private func handleSetup(_ req: CURequest) -> CUResponse {
         let axOK = ax.isTrusted()
         let scOK = vision.hasScreenCapturePermission()
-        var opened: [String] = []
-        DispatchQueue.main.async {
-            if !axOK {
-                self.ax.requestTrustPrompt()
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                    NSWorkspace.shared.open(url)
-                }
-            }
-            if !scOK {
-                self.vision.requestScreenCapturePermission()
-                if axOK, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                    NSWorkspace.shared.open(url)
-                }
-            }
+        let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "Unknown"
+        let requestedPane = req.string("pane")?.lowercased()
+
+        var openedPane: String? = nil
+        var missing: [String] = []
+        if !axOK { missing.append("Accessibility") }
+        if !scOK { missing.append("Screen Recording") }
+
+        let targetPane: String?
+        if let rp = requestedPane {
+            targetPane = rp
+        } else if !axOK {
+            targetPane = "accessibility"
+        } else if !scOK {
+            targetPane = "screen"
+        } else {
+            targetPane = nil
         }
-        if !axOK { opened.append("Accessibility") }
-        if !scOK { opened.append("Screen Recording") }
-        let msg = opened.isEmpty
-            ? "All permissions (Accessibility + Screen Recording) are already granted!"
-            : "Opened System Settings for: \(opened.joined(separator: ", ")). Enable ComputerUse.app (\(CUConstants.appPath)), then re-run `cu status`."
+
+        if let pane = targetPane {
+            DispatchQueue.main.async {
+                switch pane {
+                case "screen", "screen-recording", "screenrecording":
+                    self.vision.requestScreenCapturePermission()
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                        NSWorkspace.shared.open(url)
+                    }
+                case "automation":
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                        NSWorkspace.shared.open(url)
+                    }
+                default:
+                    self.ax.requestTrustPrompt()
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+            openedPane = pane
+        }
+
+        var msg: String
+        if let pane = openedPane {
+            msg = "Opened System Settings -> Privacy & Security -> \(pane). Missing permissions: \(missing.isEmpty ? "none" : missing.joined(separator: ", "))."
+            if !axOK && !scOK && requestedPane == nil {
+                msg += "\nAfter enabling Accessibility for ComputerUse (\(CUConstants.appPath)), run `cu setup --pane screen` (or navigate to Screen & System Audio Recording)."
+            }
+            msg += "\nAlso grant Automation -> ComputerUse -> Google Chrome when prompted by `cu browser tabs`."
+        } else {
+            msg = "Accessibility and Screen Recording are already granted! (For Chrome tabs/JS, also allow Automation -> ComputerUse -> Google Chrome if prompted.)"
+        }
+        if front == "loginwindow" {
+            msg += "\nNote: Frontmost app is loginwindow — unlock the GUI session via Screen Sharing / VNC first."
+        }
+
         return .success(id: req.id, text: msg, data: .object([
             "accessibility": .bool(axOK),
             "screenRecording": .bool(scOK),
+            "openedPane": openedPane.map { .string($0) } ?? .null,
+            "frontmostApp": .string(front),
             "appPath": .string(CUConstants.appPath)
         ]))
     }
@@ -366,6 +407,14 @@ final class CommandRouter {
         throw NSError(domain: "CU", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid target '\(t)'. Expected @eN, @tN, or x,y"])
     }
 
+    private func requireInputPermission(_ action: String) throws {
+        guard ax.isTrusted() || input.canPostEvents() else {
+            throw NSError(domain: "CU", code: 403, userInfo: [
+                NSLocalizedDescriptionKey: "Accessibility permission required for \(action). Run `cu setup` and enable ComputerUse in System Settings -> Privacy & Security -> Accessibility."
+            ])
+        }
+    }
+
     private func handleClick(_ req: CURequest) throws -> CUResponse {
         let right = req.bool("right")
         let doubleClick = req.bool("double")
@@ -378,9 +427,7 @@ final class CommandRouter {
             }
         }
 
-        guard ax.isTrusted() || input.canPostEvents() else {
-            throw NSError(domain: "CU", code: 403, userInfo: [NSLocalizedDescriptionKey: "Accessibility permission required for mouse clicks. Run `cu setup`."])
-        }
+        try requireInputPermission("mouse clicks")
         input.click(x: resolved.x, y: resolved.y, right: right, doubleClick: doubleClick)
         return .success(id: req.id, text: "Clicked \(resolved.desc) at (\(Int(resolved.x)),\(Int(resolved.y)))", data: .object([
             "x": .int(Int(resolved.x)), "y": .int(Int(resolved.y)), "target": .string(resolved.desc)
@@ -388,12 +435,14 @@ final class CommandRouter {
     }
 
     private func handleMove(_ req: CURequest) throws -> CUResponse {
+        try requireInputPermission("mouse movement")
         let resolved = try resolvePoint(target: req.string("target"), textQuery: req.string("text"), appName: req.string("app"))
         input.move(x: resolved.x, y: resolved.y)
         return .success(id: req.id, text: "Moved to (\(Int(resolved.x)),\(Int(resolved.y)))", data: .object(["x": .int(Int(resolved.x)), "y": .int(Int(resolved.y))]))
     }
 
     private func handleDrag(_ req: CURequest) throws -> CUResponse {
+        try requireInputPermission("mouse drag")
         let p1 = try resolvePoint(target: req.string("from"), textQuery: nil, appName: nil)
         let p2 = try resolvePoint(target: req.string("to"), textQuery: nil, appName: nil)
         input.drag(x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y)
@@ -401,6 +450,7 @@ final class CommandRouter {
     }
 
     private func handleScroll(_ req: CURequest) throws -> CUResponse {
+        try requireInputPermission("scrolling")
         let dir = req.string("direction") ?? "down"
         let amount = req.int("amount") ?? 5
         var pt: (Double, Double)? = nil
@@ -413,6 +463,7 @@ final class CommandRouter {
     }
 
     private func handleType(_ req: CURequest) throws -> CUResponse {
+        try requireInputPermission("typing")
         guard let text = req.string("text") else {
             throw NSError(domain: "CU", code: 400, userInfo: [NSLocalizedDescriptionKey: "Missing text to type"])
         }
@@ -425,6 +476,7 @@ final class CommandRouter {
     }
 
     private func handleFill(_ req: CURequest) throws -> CUResponse {
+        try requireInputPermission("filling fields")
         guard let text = req.string("text") else {
             throw NSError(domain: "CU", code: 400, userInfo: [NSLocalizedDescriptionKey: "Missing text to fill"])
         }
@@ -449,6 +501,7 @@ final class CommandRouter {
     }
 
     private func handleKey(_ req: CURequest) throws -> CUResponse {
+        try requireInputPermission("keyboard shortcuts")
         guard let combo = req.string("combo"), !combo.isEmpty else {
             throw NSError(domain: "CU", code: 400, userInfo: [NSLocalizedDescriptionKey: "Missing key combo"])
         }

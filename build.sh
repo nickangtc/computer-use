@@ -71,9 +71,9 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.2.0</string>
+  <string>0.2.1</string>
   <key>CFBundleVersion</key>
-  <string>2</string>
+  <string>3</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>LSUIElement</key>
@@ -86,14 +86,23 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Sign with an Apple Development certificate if available so macOS TCC preserves permissions across rebuilds
-SIGN_ID="${CU_SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | grep "Apple Development" | head -1 | sed -E 's/.*"([^"]+)".*/\1/' || true)}"
+# Sign with a stable certificate if available so macOS TCC preserves permissions across rebuilds
+if [ -n "${CU_SIGN_ID:-}" ]; then
+  SIGN_ID="$CU_SIGN_ID"
+else
+  IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+  SIGN_ID="$(printf '%s\n' "$IDENTITIES" | grep "Apple Development" | head -1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+  if [ -z "$SIGN_ID" ]; then
+    SIGN_ID="$(printf '%s\n' "$IDENTITIES" | grep "ComputerUse Local Sign" | head -1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+  fi
+fi
+
 if [ -n "$SIGN_ID" ]; then
   echo "==> Signing with identity: $SIGN_ID"
   codesign --force --deep --sign "$SIGN_ID" --identifier "$BUNDLE_ID" "$APP_DIR"
   codesign --force --sign "$SIGN_ID" "$CLI_BIN"
 else
-  echo "==> Signing ad-hoc (tip: set CU_SIGN_ID or add an Apple Development cert to keep TCC grants across rebuilds)..."
+  echo "==> Signing ad-hoc (TCC grants will reset on future rebuilds; see README for a 1-minute local signing cert)."
   codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$APP_DIR"
   codesign --force --sign - "$CLI_BIN"
 fi

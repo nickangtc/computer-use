@@ -10,7 +10,8 @@ func printUsage() {
 
     SYSTEM & SAFETY:
       cu status                                Show daemon, permissions, display & Chrome status
-      cu setup                                 Open macOS System Settings for Accessibility & Screen Recording
+      cu setup [--pane accessibility|screen|automation]
+                                               Open macOS System Settings for permissions
       cu pause | resume                        Pause or resume agent control (hotkey: Ctrl+Opt+Cmd+Esc)
 
     APPS & WINDOWS:
@@ -56,8 +57,11 @@ func printUsage() {
 }
 
 func connectSocket(_ path: String) -> Int32? {
+    signal(SIGPIPE, SIG_IGN)
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { return nil }
+    var noSigPipe: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)
     let bytes = path.utf8CString

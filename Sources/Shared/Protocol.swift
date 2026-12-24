@@ -31,7 +31,7 @@ public enum CUConstants {
         return nil
     }
 
-    public static let version = "0.2.0"
+    public static let version = "0.2.1"
 }
 
 public struct CURequest: Codable {

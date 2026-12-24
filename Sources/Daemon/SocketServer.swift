@@ -17,6 +17,8 @@ final class UnixSocketServer {
     func start() throws {
         let dir = (socketPath as NSString).deletingLastPathComponent
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        // Ignore SIGPIPE globally so client disconnects never crash the daemon
+        signal(SIGPIPE, SIG_IGN)
         unlink(socketPath)
 
         serverFD = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -73,6 +75,8 @@ final class UnixSocketServer {
             close(serverFD)
             serverFD = -1
         }
+        // Ignore SIGPIPE globally so client disconnects never crash the daemon
+        signal(SIGPIPE, SIG_IGN)
         unlink(socketPath)
     }
 
@@ -93,6 +97,8 @@ final class UnixSocketServer {
 
     private func handleClient(_ fd: Int32) {
         defer { close(fd) }
+        var noSigPipe: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 
         var data = Data()
         var buf = [UInt8](repeating: 0, count: 65536)

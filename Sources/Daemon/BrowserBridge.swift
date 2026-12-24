@@ -27,7 +27,7 @@ final class BrowserBridge {
 
     // MARK: - AppleScript helpers
 
-    private func runAppleScript(_ script: String) throws -> String {
+    private func runAppleScript(_ script: String, timeout: TimeInterval = 5.0) throws -> String {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         proc.arguments = ["-e", script]
@@ -35,8 +35,24 @@ final class BrowserBridge {
         let errPipe = Pipe()
         proc.standardOutput = outPipe
         proc.standardError = errPipe
+
+        let doneSema = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in
+            doneSema.signal()
+        }
+
         try proc.run()
-        proc.waitUntilExit()
+
+        if doneSema.wait(timeout: .now() + timeout) == .timedOut {
+            proc.terminate()
+            usleep(100_000)
+            if proc.isRunning {
+                kill(proc.processIdentifier, SIGKILL)
+            }
+            throw NSError(domain: "AppleScript", code: 408, userInfo: [
+                NSLocalizedDescriptionKey: "AppleScript timed out after \(Int(timeout))s (likely waiting on a macOS Automation prompt for Google Chrome or a locked screen at loginwindow). Unlock the GUI session and allow System Settings -> Privacy & Security -> Automation -> ComputerUse -> Google Chrome."
+            ])
+        }
 
         let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
         let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
@@ -138,7 +154,8 @@ final class BrowserBridge {
             return parseCDPTabs(arr)
         }
 
-        // Default: list main Chrome via AppleScript (instant, zero prompts, preserves window/tab numbers)
+        // 1. Check listening HTTP CDP endpoints first if AppleScript might block, or try AppleScript with strict timeout
+        var lastError: Error?
         let script = """
         set sep to character id 9
         tell application "Google Chrome"
@@ -160,7 +177,8 @@ final class BrowserBridge {
           return out
         end tell
         """
-        if let raw = try? runAppleScript(script), !raw.isEmpty {
+        do {
+            let raw = try runAppleScript(script, timeout: 5.0)
             var tabs: [ChromeTabInfo] = []
             for line in raw.components(separatedBy: .newlines) where !line.isEmpty {
                 let parts = line.components(separatedBy: "\t")
@@ -177,6 +195,8 @@ final class BrowserBridge {
                 }
             }
             return tabs
+        } catch {
+            lastError = error
         }
 
         // Fallback to any listening HTTP CDP endpoint
@@ -185,7 +205,7 @@ final class BrowserBridge {
                 return parseCDPTabs(arr)
             }
         }
-        throw NSError(domain: "CU", code: 404, userInfo: [NSLocalizedDescriptionKey: "Could not read tabs from Google Chrome"])
+        throw lastError ?? NSError(domain: "CU", code: 404, userInfo: [NSLocalizedDescriptionKey: "Could not read tabs from Google Chrome"])
     }
 
     private func parseCDPTabs(_ arr: [[String: Any]]) -> [ChromeTabInfo] {
@@ -265,7 +285,7 @@ final class BrowserBridge {
         return tab
     }
 
-    // MARK: - JavaScript Evaluation (Explicit Port -> AppleScript JS -> Local HTTP CDP -> DevToolsActivePort)
+    // MARK: - JavaScript Evaluation (Explicit Port -> Local HTTP CDP -> AppleScript JS (timed) -> DevToolsActivePort)
 
     func evaluateJS(_ js: String, tabMatch: String? = nil, port: Int? = nil) throws -> String {
         // 1. If explicit port specified, go straight to CDP on that port
@@ -273,16 +293,19 @@ final class BrowserBridge {
             return try evalViaHTTPCDP(port: p, js: js, tabMatch: tabMatch)
         }
 
-        // 2. Try AppleScript JS on main Chrome (instant, zero prompts if View > Developer > Allow JavaScript from Apple Events is enabled)
-        if let asResult = try? evalViaAppleScript(js: js, tabMatch: tabMatch) {
-            return asResult
-        }
-
-        // 3. Try local HTTP CDP endpoints (CU_CDP_PORT, 9222, 9223)
+        // 2. Try local HTTP CDP endpoints first (CU_CDP_PORT, 9222, 9223) — zero Automation prompts and never hangs
         for p in candidateCDPPorts {
             if fetchHTTPJSON("http://127.0.0.1:\(p)/json/version") != nil {
                 return try evalViaHTTPCDP(port: p, js: js, tabMatch: tabMatch)
             }
+        }
+
+        // 3. Try AppleScript JS on main Chrome (with 5s timeout so missing Automation consent fails fast)
+        var asError: String? = nil
+        do {
+            return try evalViaAppleScript(js: js, tabMatch: tabMatch)
+        } catch {
+            asError = error.localizedDescription
         }
 
         // 4. Try main Chrome's DevToolsActivePort (browser-level WebSocket)
@@ -290,12 +313,12 @@ final class BrowserBridge {
             return wsResult
         }
 
+        let detail = asError.map { "\nDetails: \($0)" } ?? ""
         throw NSError(domain: "CU", code: 403, userInfo: [
             NSLocalizedDescriptionKey: """
             Chrome JavaScript execution is currently unavailable. Enable ONE of:
-            1) In Chrome's menu bar: View -> Developer -> Allow JavaScript from Apple Events
-            2) Or launch Chrome with --remote-debugging-port=9222 (or set CU_CDP_PORT / pass --port <port>)
-            (Tab listing/switching/opening plus GUI `cu screenshot`/`cu ocr`/`cu tree`/`cu click` all work regardless.)
+            1) Grant Automation permission (System Settings -> Privacy & Security -> Automation -> ComputerUse -> Google Chrome) AND in Chrome's menu bar enable: View -> Developer -> Allow JavaScript from Apple Events
+            2) Or launch Chrome with --remote-debugging-port=9222 (or set CU_CDP_PORT / pass --port <port>)\(detail)
             """
         ])
     }
