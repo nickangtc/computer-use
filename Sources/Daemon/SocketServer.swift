@@ -75,8 +75,6 @@ final class UnixSocketServer {
             close(serverFD)
             serverFD = -1
         }
-        // Ignore SIGPIPE globally so client disconnects never crash the daemon
-        signal(SIGPIPE, SIG_IGN)
         unlink(socketPath)
     }
 

@@ -154,8 +154,14 @@ final class BrowserBridge {
             return parseCDPTabs(arr)
         }
 
-        // 1. Check listening HTTP CDP endpoints first if AppleScript might block, or try AppleScript with strict timeout
-        var lastError: Error?
+        // 1. Check any listening HTTP CDP endpoint first (instant, zero Automation prompts)
+        for p in candidateCDPPorts {
+            if let arr = fetchHTTPJSONArray("http://127.0.0.1:\(p)/json/list") {
+                return parseCDPTabs(arr)
+            }
+        }
+
+        // 2. Otherwise query main Google Chrome via AppleScript (with strict timeout)
         let script = """
         set sep to character id 9
         tell application "Google Chrome"
@@ -177,35 +183,23 @@ final class BrowserBridge {
           return out
         end tell
         """
-        do {
-            let raw = try runAppleScript(script, timeout: 5.0)
-            var tabs: [ChromeTabInfo] = []
-            for line in raw.components(separatedBy: .newlines) where !line.isEmpty {
-                let parts = line.components(separatedBy: "\t")
-                if parts.count >= 5 {
-                    tabs.append(ChromeTabInfo(
-                        windowIndex: Int(parts[0]) ?? 1,
-                        tabIndex: Int(parts[1]) ?? 1,
-                        active: parts[2] == "1",
-                        title: parts[3],
-                        url: parts[4],
-                        targetId: nil,
-                        wsUrl: nil
-                    ))
-                }
-            }
-            return tabs
-        } catch {
-            lastError = error
-        }
-
-        // Fallback to any listening HTTP CDP endpoint
-        for p in candidateCDPPorts {
-            if let arr = fetchHTTPJSONArray("http://127.0.0.1:\(p)/json/list") {
-                return parseCDPTabs(arr)
+        let raw = try runAppleScript(script, timeout: 5.0)
+        var tabs: [ChromeTabInfo] = []
+        for line in raw.components(separatedBy: .newlines) where !line.isEmpty {
+            let parts = line.components(separatedBy: "\t")
+            if parts.count >= 5 {
+                tabs.append(ChromeTabInfo(
+                    windowIndex: Int(parts[0]) ?? 1,
+                    tabIndex: Int(parts[1]) ?? 1,
+                    active: parts[2] == "1",
+                    title: parts[3],
+                    url: parts[4],
+                    targetId: nil,
+                    wsUrl: nil
+                ))
             }
         }
-        throw lastError ?? NSError(domain: "CU", code: 404, userInfo: [NSLocalizedDescriptionKey: "Could not read tabs from Google Chrome"])
+        return tabs
     }
 
     private func parseCDPTabs(_ arr: [[String: Any]]) -> [ChromeTabInfo] {

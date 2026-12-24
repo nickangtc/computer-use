@@ -43,7 +43,7 @@ final class ScreenVisionEngine {
     func captureImage(appName: String? = nil, windowID: CGWindowID? = nil, scale: Double = 1.0) throws -> (image: CGImage, origin: CGPoint, logicalSize: CGSize) {
         guard hasScreenCapturePermission() else {
             throw NSError(domain: "CU", code: 403, userInfo: [
-                NSLocalizedDescriptionKey: "Screen Recording permission not granted to ComputerUse.app. Run `cu setup` and enable ComputerUse in System Settings -> Privacy & Security -> Screen & System Audio Recording."
+                NSLocalizedDescriptionKey: "Screen Recording permission not granted to ComputerUse.app. Run `cu setup --pane screen` and enable ComputerUse in System Settings -> Privacy & Security -> Screen & System Audio Recording."
             ])
         }
 
