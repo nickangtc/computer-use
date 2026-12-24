@@ -160,7 +160,7 @@ func parseArgs(_ rawArgs: [String]) -> (jsonOutput: Bool, command: String, param
 
     let booleanFlags: Set<String> = [
         "--interactive", "--annotate", "--right", "--double", "--ax",
-        "--paste", "--enter", "--clear", "--no-clear", "--stdin",
+        "--paste", "--keystrokes", "--enter", "--clear", "--no-clear", "--stdin",
         "--new-tab", "--same-tab", "--focus", "--no-focus"
     ]
 

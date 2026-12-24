@@ -131,24 +131,47 @@ final class InputEngine {
         }
     }
 
-    func typeText(_ text: String, paste: Bool = false, delayMs: Int = 8) throws {
+    private static let shiftedCharMap: [Character: CGKeyCode] = [
+        "!": 18, "@": 19, "#": 20, "$": 21, "%": 23, "^": 22, "&": 26, "*": 28, "(": 25, ")": 29,
+        "_": 27, "+": 24, "{": 33, "}": 30, "|": 42, ":": 41, "\"": 39, "<": 43, ">": 47, "?": 44, "~": 50
+    ]
+
+    func typeText(_ text: String, paste: Bool = true, delayMs: Int = 8) throws {
+        // Default to clipboard-preserving Cmd+V paste: works reliably across macOS 14/15/26,
+        // supports all Unicode/multiline text, and avoids macOS 26 dropping virtualKey=0 Unicode CGEvents.
         if paste || text.contains("\n") || text.count > 120 {
             try pasteTextPreservingClipboard(text)
             return
         }
         let src = CGEventSource(stateID: .hidSystemState)
         for ch in text {
-            let utf16 = Array(String(ch).utf16)
-            if let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
-               let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) {
-                utf16.withUnsafeBufferPointer { buf in
-                    down.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: buf.baseAddress)
-                    up.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: buf.baseAddress)
-                }
+            let lower = String(ch).lowercased()
+            var keyCode: CGKeyCode? = nil
+            var flags: CGEventFlags = []
+
+            if ch == " " {
+                keyCode = 49
+            } else if ch == "\t" {
+                keyCode = 48
+            } else if let shifted = Self.shiftedCharMap[ch] {
+                keyCode = shifted
+                flags = .maskShift
+            } else if let code = Self.keyCodeMap[lower] {
+                keyCode = code
+                if ch.isUppercase { flags = .maskShift }
+            }
+
+            if let code = keyCode,
+               let down = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true),
+               let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) {
+                down.flags = flags
+                up.flags = flags
                 down.post(tap: .cghidEventTap)
                 usleep(UInt32(max(2, delayMs) * 500))
                 up.post(tap: .cghidEventTap)
                 usleep(UInt32(max(2, delayMs) * 500))
+            } else {
+                try pasteTextPreservingClipboard(String(ch))
             }
         }
     }

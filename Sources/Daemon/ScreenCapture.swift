@@ -68,10 +68,12 @@ final class ScreenVisionEngine {
                     height = max(1, Int((win.frame.height * scale).rounded()))
                 } else if let appName = appName, !appName.isEmpty {
                     let q = appName.lowercased()
-                    guard let win = content.windows.first(where: {
+                    // Prefer the largest visible normal window (avoids small floating tooltips/help bubbles)
+                    let candidates = content.windows.filter {
                         ($0.owningApplication?.applicationName.lowercased().contains(q) ?? false) &&
                         $0.frame.width > 50 && $0.frame.height > 50 && $0.windowLayer == 0
-                    }) else {
+                    }
+                    guard let win = candidates.max(by: { ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height) }) else {
                         throw NSError(domain: "CU", code: 404, userInfo: [NSLocalizedDescriptionKey: "No visible window found for app: \(appName)"])
                     }
                     filter = SCContentFilter(desktopIndependentWindow: win)

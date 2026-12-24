@@ -467,7 +467,8 @@ final class CommandRouter {
         guard let text = req.string("text") else {
             throw NSError(domain: "CU", code: 400, userInfo: [NSLocalizedDescriptionKey: "Missing text to type"])
         }
-        try input.typeText(text, paste: req.bool("paste"), delayMs: req.int("delay") ?? 8)
+        let usePaste = !req.bool("keystrokes")
+        try input.typeText(text, paste: usePaste, delayMs: req.int("delay") ?? 8)
         if req.bool("enter") {
             usleep(40_000)
             try input.pressCombo("return")
