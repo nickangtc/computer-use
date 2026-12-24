@@ -28,6 +28,8 @@ cd ~/Code/computer-use
 
 `install.sh` compiles `ComputerUse.app` and `cu`, code-signs them (auto-detecting an `Apple Development` or `ComputerUse Local Sign` certificate, or falling back to ad-hoc), installs the LaunchAgent (`dev.computer-use.app`), symlinks `~/.local/bin/cu`, and links `skill/SKILL.md` into `~/.pi/agent/skills/`, `~/.gemini/config/skills/`, and `~/.agents/skills/` (automatically skipping git-tracked dotfiles directories unless `--force-skills` is passed; pass `--no-skills` to skip all skill links).
 
+> **Important `PATH` note (macOS `/usr/bin/cu`):** macOS ships a legacy UUCP utility at `/usr/bin/cu`. Make sure `~/.local/bin` is **prepended** before `/usr/bin` in both `~/.zprofile` and `~/.zshrc` (`export PATH="$HOME/.local/bin:$PATH"`) so interactive and non-interactive login shells both resolve `cu` to `~/.local/bin/cu`.
+
 ### One-Time macOS Permissions
 
 While logged into an **unlocked** GUI session (not `loginwindow`):
@@ -117,12 +119,12 @@ cu browser eval <js> [--tab <match>] [--port <port>]
 1. **Unlocked GUI session:** macOS WindowServer, Accessibility, ScreenCaptureKit, and Automation prompts require an active, unlocked Aqua GUI session. If `cu status` shows `Frontmost: loginwindow`, unlock via **macOS Screen Sharing / VNC** (or enable Automatic Login) before granting permissions or driving apps.
 2. **Display output:** If no physical monitor is attached, attach an **HDMI dummy plug** or create a virtual display (e.g., BetterDisplay) so `ScreenCaptureKit` has a crisp display. `cu status` should show `Displays: 1 (...)`.
 3. **Keep TCC permissions across rebuilds (no Apple Developer account required):**
-   Ad-hoc signing (`--sign -`) causes macOS to reset TCC permissions whenever you rebuild. To make TCC grants survive `git pull && ./build.sh` on a headless Mac without an Apple Developer certificate, create a local self-signed Code Signing certificate once in **Keychain Access**:
-   - Open **Keychain Access → Certificate Assistant → Create a Certificate…**
-   - Name: `ComputerUse Local Sign`
-   - Identity Type: **Self Signed Root**
-   - Certificate Type: **Code Signing**
-   - Click **Create**, then re-run `./build.sh` (it automatically detects `ComputerUse Local Sign` — or pass `CU_SIGN_ID="<name>" ./build.sh`).
+   Ad-hoc signing (`--sign -`) causes macOS to reset TCC permissions whenever you rebuild. To create a local self-signed Code Signing certificate in one command (no Keychain Access GUI clicking needed):
+   ```bash
+   ./scripts/create-local-cert.sh
+   ./build.sh
+   ```
+   `build.sh` automatically detects `ComputerUse Local Sign` (or set `CU_SIGN_ID="<name>"`).
 4. **Grant the 3 permissions once over Screen Sharing:** Run `cu setup`, `cu setup --pane screen`, and `cu browser tabs` while unlocked via Screen Sharing. Afterward, SSH/Herdr agents can drive the machine headlessly.
 
 ## Environment Variables

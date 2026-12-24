@@ -62,14 +62,17 @@ if [ "$INSTALL_SKILLS" -eq 1 ]; then
   link_skill "$HOME/.agents" "shared agents"
 fi
 
-case ":$PATH:" in
-  *":$BIN_DIR:"*) ;;
-  *)
-    echo ""
-    echo "NOTE: $BIN_DIR is not in your PATH. Add this to your ~/.zshrc:"
-    echo "  export PATH=\"$BIN_DIR:\$PATH\""
-    ;;
-esac
+RESOLVED_CU="$(command -v cu 2>/dev/null || true)"
+if [ "$RESOLVED_CU" != "${BIN_DIR}/cu" ]; then
+  echo ""
+  if [ "$RESOLVED_CU" = "/usr/bin/cu" ]; then
+    echo "WARNING: macOS built-in /usr/bin/cu is ahead of ${BIN_DIR} in your PATH!"
+    echo "Prepend ${BIN_DIR} in BOTH ~/.zprofile and ~/.zshrc so 'cu' runs ${BIN_DIR}/cu:"
+  else
+    echo "NOTE: ${BIN_DIR} is not ahead in your PATH. Add this to ~/.zprofile and ~/.zshrc:"
+  fi
+  echo "  export PATH=\"${BIN_DIR}:\$PATH\""
+fi
 
 echo ""
 echo "Next steps (one-time macOS permissions while logged into an unlocked GUI session):"
